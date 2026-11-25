@@ -87,6 +87,16 @@ class ProspectDocument
         return $this->prospect;
     }
 
+    /**
+     * Document saisi manuellement dans nineprospect (hors Dolibarr) :
+     * `dolibarrId` porte le préfixe `manuel:` et n'est jamais synchronisé
+     * ni purgé par la synchro Dolibarr.
+     */
+    public function isManuel(): bool
+    {
+        return str_starts_with($this->dolibarrId, 'manuel:');
+    }
+
     public function setProspect(?Prospect $prospect): static
     {
         $this->prospect = $prospect;

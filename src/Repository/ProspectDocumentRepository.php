@@ -68,15 +68,17 @@ class ProspectDocumentRepository extends ServiceEntityRepository
     }
 
     /**
-     * Supprime tous les documents d'un prospect (déliaison Dolibarr, tiers
-     * disparu). Retourne le nombre de lignes retirées.
+     * Supprime les documents synchronisés depuis Dolibarr (déliaison du
+     * tiers). Les saisies manuelles du prospect sont conservées.
      */
     public function supprimerParProspect(Prospect $prospect): int
     {
         return $this->createQueryBuilder('d')
             ->delete()
             ->where('d.prospect = :prospect')
+            ->andWhere('d.dolibarrId NOT LIKE :manuel')
             ->setParameter('prospect', $prospect->getId())
+            ->setParameter('manuel', 'manuel:%')
             ->getQuery()
             ->execute();
     }

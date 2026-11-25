@@ -174,19 +174,20 @@
                     </dl>
                 </div>
             </div>
-            {% if documentsVisible %}
-                <div class="card mb-2">
-                    <div class="card-header">
-                        Dolibarr
-                        {% if tiers %}
-                            <span class="text-muted fw-normal small">— {{ tiers.nom }}</span>
-                        {% endif %}
-                    </div>
+            {# Données financières : toujours affiché (documents Dolibarr
+               synchronisés et/ou saisies manuelles). #}
+            <div class="card mb-2">
+                <div class="card-header">
+                    Données Financières
+                    <button type="button" class="btn btn-sm btn-success float-end js-doc-manuel-add" data-csrf="{{ csrf_token('doc-manuel-' ~ prospect.id) }}">
+                        <i class="fas fa-plus me-1"></i>Ajouter
+                    </button>
+                </div>
                     <div class="card-body">
                         {% if erreurDocuments %}
                             <div class="alert alert-warning py-2 mb-2 small">
                                 <i class="fas fa-triangle-exclamation"></i>
-                                Dolibarr incomplet : {{ erreurDocuments }}
+                                Synchronisation incomplète : {{ erreurDocuments }}
                             </div>
                         {% endif %}
 
@@ -197,9 +198,8 @@
                         {% set total = documents['Devis']|length + documents['Commande']|length %}
 
                         {% if total == 0 %}
-                            <p class="text-muted mb-0 small">
-                                Aucun devis ni commande pour ce tiers
-                                (les brouillons et les factures ne sont pas listés).
+                            <p class="text-muted mb-2 small">
+                                Aucun devis ni commande pour ce tiers.
                             </p>
                         {% else %}
                             {% for section in sections %}
@@ -220,10 +220,9 @@
                                                 {% set totalHt = totalHt + doc.totalHt %}
                                             {% endif %}
                                         {% endfor %}
-                                        {# Trois colonnes seulement : la carte (col-md-4)
-                                           est trop étroite pour quatre colonnes lisibles. La
-                                           date est donc empilée sous la référence, ce qui
-                                           laisse ~130 px à la colonne « Montant HT » sans
+                                        {# La carte (col-md-4) est étroite : la date
+                                           est empilée sous la référence et la colonne
+                                           produit reste fluide pour éviter tout
                                            défilement horizontal. #}
                                         <table class="table table-sm table-striped mb-0 table-dolibarr-documents">
                                             <thead>
@@ -231,7 +230,8 @@
                                                     <th>Référence</th>
                                                     <th>Statut</th>
                                                     <th class="text-end">Montant HT</th>
-                                                    <th style="min-width: 140px">Produit associé</th>
+                                                    <th>Produit</th>
+                                                    <th class="no-sort" style="width:1%"></th>
                                                 </tr>
                                             </thead>
                                             <tbody>
@@ -251,24 +251,37 @@
                                                             {% endif %}
                                                         </td>
                                                         <td>
-                                                            <span class="badge text-bg-{{ doc.statutCouleur }}">{{ doc.statutLabel }}</span>
+                                                            {% if doc.statutLabel %}
+                                                                <span class="badge text-bg-{{ doc.statutCouleur }}">{{ doc.statutLabel }}</span>
+                                                            {% else %}
+                                                                <span class="text-muted">—</span>
+                                                            {% endif %}
                                                         </td>
                                                         <td class="text-end text-nowrap">{{ doc.totalHt is not null ? doc.totalHt|number_format(2, ',', ' ') ~ ' €' : '—' }}</td>
                                                         <td>
-                                                            <select class="form-select form-select-sm js-doc-produit" data-doc="{{ doc.id }}" data-csrf="{{ csrf_token('doc-produit-' ~ doc.id) }}" aria-label="Produit associé à {{ doc.ref }}">
+                                                            <select class="form-select form-select-sm js-doc-produit" data-doc="{{ doc.id }}" data-csrf="{{ csrf_token('doc-produit-' ~ doc.id) }}" autocomplete="off" aria-label="Produit associé à {{ doc.ref }}">
                                                                 <option value="">—</option>
                                                                 {% for p in produits %}
                                                                     <option value="{{ p.id }}" {% if doc.produit and doc.produit.id == p.id %}selected{% endif %}>{{ p.titre }}</option>
                                                                 {% endfor %}
                                                             </select>
                                                         </td>
+                                                        <td class="text-center text-nowrap px-1">
+                                                            {% if doc.isManuel() %}
+                                                                <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1 js-doc-manuel-edit" data-doc="{{ doc.id }}" data-type="{{ doc.type }}" data-date="{{ doc.dateDoc ? doc.dateDoc|date('Y-m-d') }}" data-montant="{{ doc.totalHt ?? '' }}" data-produit="{{ doc.produit ? doc.produit.id }}" data-csrf="{{ csrf_token('doc-manuel-update-' ~ doc.id) }}" title="Modifier" aria-label="Modifier {{ doc.ref }} du {{ doc.dateDoc ? doc.dateDoc|date('d/m/Y') }}" style="font-size: .7rem">
+                                                                    <i class="fas fa-pen"></i>
+                                                                </button>
+                                                                <button type="button" class="btn btn-outline-danger btn-sm py-0 px-1 js-doc-manuel-delete" data-doc="{{ doc.id }}" data-csrf="{{ csrf_token('doc-manuel-del-' ~ doc.id) }}" title="Supprimer la saisie manuelle" aria-label="Supprimer {{ doc.ref }} du {{ doc.dateDoc ? doc.dateDoc|date('d/m/Y') }}" style="font-size: .7rem">
+                                                                    <i class="fas fa-trash"></i>
+                                                                </button>
+                                                            {% endif %}
+                                                        </td>
                                                     </tr>
                                                 {% endfor %}
                                             </tbody>
                                             <tfoot>
                                                 <tr class="fw-bold">
-                                                    <td colspan="3">Total HT</td>
-                                                    <td class="text-end text-nowrap">{{ totalHt|number_format(2, ',', ' ') }} €</td>
+                                                    <td colspan="5" class="text-end text-nowrap">Total HT : {{ totalHt|number_format(2, ',', ' ') }} €</td>
                                                 </tr>
                                             </tfoot>
                                         </table>
@@ -278,7 +291,6 @@
                         {% endif %}
                     </div>
                 </div>
-            {% endif %}
 
             <div class="card mb-2">
                 <div class="card-header">Localisation</div>
@@ -300,7 +312,7 @@
         <div class="col-md-8">
             <div class="card mb-2">
                 <div class="card-header">Contacts ({{ prospect.contacts|length }})
-                    <a href="{{ path('app_user_contacts_submit', {prospect: prospect.id}) }}" class="btn btn-sm btn-success float-end">Ajouter un contact</a>
+                    <a href="{{ path('app_user_contacts_submit', {prospect: prospect.id}) }}" class="btn btn-sm btn-success float-end"><i class="fas fa-plus me-1"></i>Ajouter un contact</a>
                 </div>
                 <div class="card-body">
                     <table class="table table-sm table-striped mb-0">
@@ -331,8 +343,14 @@
             </div>
 
             <div class="card mb-2">
-                <div class="card-header">Pipeline{% if prospect.sprints|length > 1 %} ({{ prospect.sprints|length }} vagues){% endif %}</div>
+                <div class="card-header">
+                    Vagues ({{ prospect.sprints|length }})
+                    {% if vaguesDisponibles|length > 0 %}
+                        <button type="button" class="btn btn-sm btn-success float-end" data-bs-toggle="modal" data-bs-target="#modal-ajout-vague"><i class="fas fa-plus me-1"></i>Ajouter à une vague</button>
+                    {% endif %}
+                </div>
                 <div class="card-body">
+                    <div class="alert alert-danger d-none mb-2" id="js-ajout-vague-error"></div>
                     {% set liens = prospect.sprints|sort((a, b) => a.sprint.numero <=> b.sprint.numero) %}
                     {% for lien in liens %}
                         <div {% if not loop.last %}class="mb-3"{% endif %}>
@@ -371,6 +389,75 @@
                     {% else %}
                         <p class="text-muted mb-0">Aucune vague de traitement.</p>
                     {% endfor %}
+                </div>
+            </div>
+
+            {% if vaguesDisponibles|length > 0 %}
+            <div class="modal fade" id="modal-ajout-vague" tabindex="-1" aria-labelledby="modal-ajout-vague-label" aria-hidden="true">
+                <div class="modal-dialog">
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <h5 class="modal-title" id="modal-ajout-vague-label">Ajouter le prospect à une vague</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fermer"></button>
+                        </div>
+                        <div class="modal-body">
+                            <div class="alert alert-danger d-none mb-2" id="js-ajout-vague-error"></div>
+                            <select class="form-select" id="js-ajout-vague-select">
+                                {% for sprint in vaguesDisponibles %}
+                                    <option value="{{ sprint.id }}">Vague {{ sprint.numero }}{% if sprint.libelle %} — {{ sprint.libelle }}{% endif %}{% if sprint.produit %} ({{ sprint.produit.titre }}){% endif %}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Annuler</button>
+                            <button type="button" class="btn btn-sm btn-success" id="js-ajout-vague-btn" data-prospect="{{ prospect.id }}" data-csrf="{{ csrf_token('ajouter-vague-prospect-' ~ prospect.id) }}">Valider</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+
+            {# Saisie / modification manuelle d'un devis ou d'une commande
+               hors Dolibarr : date, montant HT, produit associé. #}
+            <div class="modal fade" id="modal-doc-manuel" tabindex="-1" aria-labelledby="modal-doc-manuel-label" aria-hidden="true">
+                <div class="modal-dialog">
+                    <div class="modal-content">
+                        <div class="modal-header">
+                            <h5 class="modal-title" id="modal-doc-manuel-label">Saisie manuelle</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fermer"></button>
+                        </div>
+                        <div class="modal-body">
+                            <div class="alert alert-danger d-none mb-2" id="js-doc-manuel-error"></div>
+                            <div class="mb-2">
+                                <label class="form-label small mb-0" for="doc-manuel-type">Type</label>
+                                <select class="form-select form-select-sm" id="doc-manuel-type">
+                                    <option value="Devis">Devis</option>
+                                    <option value="Commande">Commande</option>
+                                </select>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label small mb-0" for="doc-manuel-date">Date</label>
+                                <input type="date" class="form-control form-control-sm" id="doc-manuel-date">
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label small mb-0" for="doc-manuel-montant">Montant HT (€)</label>
+                                <input type="number" step="0.01" min="0" class="form-control form-control-sm" id="doc-manuel-montant" placeholder="0.00">
+                            </div>
+                            <div>
+                                <label class="form-label small mb-0" for="doc-manuel-produit">Produit associé</label>
+                                <select class="form-select form-select-sm" id="doc-manuel-produit">
+                                    <option value="">—</option>
+                                    {% for p in produits %}
+                                        <option value="{{ p.id }}">{{ p.titre }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Annuler</button>
+                            <button type="button" class="btn btn-sm btn-success" id="js-doc-manuel-save" data-prospect="{{ prospect.id }}">Valider</button>
+                        </div>
+                    </div>
                 </div>
             </div>
 
@@ -416,7 +503,7 @@
             <div class="card mb-2">
                 <div class="card-header">
                     Actions
-                    <a href="{{ path('app_user_actions_submit', {prospect: prospect.id}) }}" class="btn btn-sm btn-success float-end">Ajouter une action</a>
+                    <a href="{{ path('app_user_actions_submit', {prospect: prospect.id}) }}" class="btn btn-sm btn-success float-end"><i class="fas fa-plus me-1"></i>Ajouter une action</a>
                 </div>
                 <div class="card-body">
                     <table class="table table-sm table-striped mb-0">
@@ -712,12 +799,185 @@
                     const t = new bootstrap.Toast(toastEl, { delay: 5000 });
                     t.show();
                 }
+
+                // Ajout du prospect à une vague supplémentaire : POST JSON,
+                // puis rechargement de la fiche (la vague apparaît dans la
+                // card avec la date du jour).
+                const ajoutVagueBtn = document.getElementById('js-ajout-vague-btn');
+                if (ajoutVagueBtn) {
+                    ajoutVagueBtn.addEventListener('click', function () {
+                        const errEl = document.getElementById('js-ajout-vague-error');
+                        const select = document.getElementById('js-ajout-vague-select');
+                        errEl.classList.add('d-none');
+                        ajoutVagueBtn.disabled = true;
+                        fetch('/user/prospects/' + ajoutVagueBtn.dataset.prospect + '/vagues', {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            headers: {
+                                'Content-Type': 'application/x-www-form-urlencoded',
+                                'X-Requested-With': 'XMLHttpRequest',
+                                'Origin': window.location.origin,
+                            },
+                            body: new URLSearchParams({
+                                '_csrf_token': ajoutVagueBtn.dataset.csrf,
+                                'sprint': select ? select.value : '',
+                            }).toString(),
+                        }).then(function (resp) {
+                            return resp.json().then(function (data) { return { ok: resp.ok, data: data }; });
+                        }).then(function (r) {
+                            if (!r.ok || !r.data.ok) {
+                                ajoutVagueBtn.disabled = false;
+                                const msg = (r.data && r.data.error) ? r.data.error : 'Erreur réseau. Veuillez réessayer.';
+                                errEl.textContent = msg;
+                                errEl.classList.remove('d-none');
+                                return;
+                            }
+                            window.location.reload();
+                        }).catch(function () {
+                            ajoutVagueBtn.disabled = false;
+                            errEl.textContent = 'Erreur réseau. Veuillez réessayer.';
+                            errEl.classList.remove('d-none');
+                        });
+                    });
+                }
+
+                // Saisie manuelle d'un devis/commande : création ou
+                // modification via la modale, POST JSON puis reload.
+                const docManuelModalEl = document.getElementById('modal-doc-manuel');
+                const docManuelModal = docManuelModalEl ? new bootstrap.Modal(docManuelModalEl) : null;
+                const docManuelSave = document.getElementById('js-doc-manuel-save');
+                if (docManuelModal && docManuelSave) {
+                    let docManuelEditing = null; // id du document en modification, sinon null (création)
+                    let docManuelAddCsrf = '';
+                    const docManuelErr = document.getElementById('js-doc-manuel-error');
+
+                    document.querySelectorAll('.js-doc-manuel-add').forEach(function (btn) {
+                        docManuelAddCsrf = btn.dataset.csrf || '';
+                    });
+
+                    function docManuelOpen(data) {
+                        docManuelEditing = data ? data.docId : null;
+                        docManuelErr.classList.add('d-none');
+                        docManuelErr.textContent = '';
+                        document.getElementById('doc-manuel-type').value = data ? data.type : 'Devis';
+                        document.getElementById('doc-manuel-date').value = data ? data.date : new Date().toISOString().slice(0, 10);
+                        document.getElementById('doc-manuel-montant').value = data ? data.montant : '';
+                        document.getElementById('doc-manuel-produit').value = data && data.produit ? data.produit : '';
+                        docManuelModal.show();
+                    }
+
+                    document.querySelectorAll('.js-doc-manuel-add').forEach(function (btn) {
+                        btn.addEventListener('click', function () { docManuelOpen(null); });
+                    });
+
+                    document.querySelectorAll('.js-doc-manuel-edit').forEach(function (btn) {
+                        btn.addEventListener('click', function () {
+                            docManuelOpen({
+                                docId: btn.dataset.doc,
+                                type: btn.dataset.type,
+                                date: btn.dataset.date,
+                                montant: btn.dataset.montant,
+                                produit: btn.dataset.produit,
+                            });
+                        });
+                    });
+
+                    docManuelSave.addEventListener('click', function () {
+                        const type = document.getElementById('doc-manuel-type').value;
+                        const date = document.getElementById('doc-manuel-date').value;
+                        const montant = document.getElementById('doc-manuel-montant').value;
+                        const produit = document.getElementById('doc-manuel-produit').value;
+
+                        docManuelErr.classList.add('d-none');
+                        if (!date || '' === montant) {
+                            docManuelErr.textContent = 'Date et montant HT sont obligatoires.';
+                            docManuelErr.classList.remove('d-none');
+                            return;
+                        }
+
+                        const body = new URLSearchParams({
+                            '_csrf_token': docManuelEditing
+                                ? document.querySelector('.js-doc-manuel-edit[data-doc="' + docManuelEditing + '"]').dataset.csrf
+                                : docManuelAddCsrf,
+                            'type': type,
+                            'date': date,
+                            'montantHt': montant,
+                            'produit': produit,
+                        });
+                        const url = docManuelEditing
+                            ? '/user/prospects/documents/' + docManuelEditing + '/manuel/update'
+                            : '/user/prospects/' + docManuelSave.dataset.prospect + '/documents/manuel';
+
+                        docManuelSave.disabled = true;
+                        fetch(url, {
+                            method: 'POST',
+                            credentials: 'same-origin',
+                            headers: {
+                                'Content-Type': 'application/x-www-form-urlencoded',
+                                'X-Requested-With': 'XMLHttpRequest',
+                                'Origin': window.location.origin,
+                            },
+                            body: body.toString(),
+                        }).then(function (resp) {
+                            return resp.json().then(function (data) { return { ok: resp.ok, status: resp.status, data: data }; });
+                        }).then(function (r) {
+                            docManuelSave.disabled = false;
+                            if (!r.ok || !r.data.ok) {
+                                docManuelErr.textContent = (r.data && r.data.error) ? r.data.error : ('Erreur ' + r.status);
+                                docManuelErr.classList.remove('d-none');
+                                return;
+                            }
+                            window.location.reload();
+                        }).catch(function () {
+                            docManuelSave.disabled = false;
+                            docManuelErr.textContent = 'Erreur réseau. Veuillez réessayer.';
+                            docManuelErr.classList.remove('d-none');
+                        });
+                    });
+
+                    document.querySelectorAll('.js-doc-manuel-delete').forEach(function (btn) {
+                        btn.addEventListener('click', function () {
+                            if (!window.confirm('Supprimer cette saisie manuelle ?')) return;
+                            btn.disabled = true;
+                            fetch('/user/prospects/documents/' + btn.dataset.doc + '/manuel/delete', {
+                                method: 'POST',
+                                credentials: 'same-origin',
+                                headers: {
+                                    'Content-Type': 'application/x-www-form-urlencoded',
+                                    'X-Requested-With': 'XMLHttpRequest',
+                                    'Origin': window.location.origin,
+                                },
+                                body: new URLSearchParams({ '_csrf_token': btn.dataset.csrf }).toString(),
+                            }).then(function (resp) {
+                                return resp.json().then(function (data) { return { ok: resp.ok, data: data }; });
+                            }).then(function (r) {
+                                if (!r.ok || !r.data.ok) {
+                                    btn.disabled = false;
+                                    showToast((r.data && r.data.error) ? r.data.error : 'Erreur réseau. Veuillez réessayer.');
+                                    return;
+                                }
+                                window.location.reload();
+                            }).catch(function () {
+                                btn.disabled = false;
+                                showToast('Erreur réseau. Veuillez réessayer.');
+                            });
+                        });
+                    });
+                }
             });
 
             // Association produit d'un document Dolibarr : enregistrement
             // immédiat au changement de select, sans recharger la fiche.
             document.querySelectorAll('.js-doc-produit').forEach(function (select) {
-                let initial = select.value;
+                // Valeur rendue par le serveur (attribut `selected` de l'option),
+                // pas select.value : Firefox restaure silencieusement les
+                // formulaires après F5 et peut afficher/rejouer une ancienne
+                // valeur, ce qui écrasait la modification faite via la modale.
+                const rendered = select.querySelector('option[selected]') ? select.querySelector('option[selected]').value : '';
+                if (select.value !== rendered) {
+                    select.value = rendered;
+                }
+                let initial = rendered;
                 select.addEventListener('change', function () {
                     const docId = select.dataset.doc;
                     const csrf = select.dataset.csrf || csrfFromMeta;

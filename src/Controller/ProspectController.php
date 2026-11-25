@@ -176,6 +176,10 @@ class ProspectController extends AbstractController
             ? $this->documentsSync->synchroniser($prospect)
             : null;
 
+        // Devis / commandes mémorisés en base (synchro Dolibarr + saisies
+        // manuelles), groupés par type.
+        $documentsGroupes = $this->em->getRepository(\App\Entity\ProspectDocument::class)->parProspect($prospect);
+
         return $this->renderLayout('prospects/show.html.twig', $prospect->getNom() ?? 'Prospect', [
             'prospect' => $prospect,
             'routeupdate' => 'app_user_prospects_update',
@@ -186,13 +190,16 @@ class ProspectController extends AbstractController
             'tiers' => $this->dolibarr->findById((string) $prospect->getIdDolibarr()),
             'tiersUrl' => $this->dolibarr->cardUrl($prospect->getIdDolibarr()),
             'dolibarrActif' => $this->dolibarr->isConfigured(),
-            // Devis / commandes / factures mémorisés en base (voir synchro
-            // ci-dessus), groupés par type.
-            'documents' => $this->em->getRepository(\App\Entity\ProspectDocument::class)->parProspect($prospect),
-            'documentsVisible' => null !== $prospect->getIdDolibarr(),
+            'documents' => $documentsGroupes,
             'erreurDocuments' => $erreurDocuments,
             // Produits proposables à l'association d'un document.
             'produits' => $this->produits->findAllOrdered(),
+            // Vagues auxquelles le prospect n'appartient pas encore (bouton
+            // « Ajouter à une vague » de la fiche).
+            'vaguesDisponibles' => array_filter(
+                $this->sprints->findAllOrdered(),
+                fn (Sprint $sprint): bool => null === $prospect->lienPour($sprint),
+            ),
             // « Retour à la liste » : URL nue de la liste. La sélection
             // (filtres, tri, page) est replacée côté client depuis
             // localStorage (voir app.js), l'ancre repositionne sur la ligne.
@@ -613,6 +620,31 @@ class ProspectController extends AbstractController
     }
 
     /**
+     * Re-géocode le prospect si adresse / CP / ville ont été modifiés par le
+     * formulaire. Résolution ambiguë ou échec API : les anciennes coordonnées
+     * sont conservées plutôt que perdues.
+     *
+     * @param array{0: ?string, 1: ?string, 2: ?string} $avant
+     */
+    private function reGeocoderSiAdresseChangee(Prospect $prospect, array $avant): void
+    {
+        $apres = [$prospect->getAdresse(), $prospect->getCodePostal(), $prospect->getVille()];
+        if ($avant === $apres) {
+            return;
+        }
+
+        $coords = $this->adresseApi->geocode(
+            (string) ($apres[0] ?? ''),
+            (string) ($apres[1] ?? ''),
+            (string) ($apres[2] ?? ''),
+        );
+        if (null !== $coords) {
+            $prospect->setLatitude((string) $coords['lat']);
+            $prospect->setLongitude((string) $coords['lon']);
+        }
+    }
+
+    /**
      * Écrase les champs du prospect avec les valeurs normalisées de l'API.
      * Recalcule lat/lon via API Adresse si l'API n'en a pas fourni.
      *
@@ -689,6 +721,11 @@ class ProspectController extends AbstractController
             return $this->redirectToRoute('app_user_prospects');
         }
 
+        // Localisation avant soumission : si l'adresse change, on re-géocode.
+        $adresseAvant = [
+            $prospect->getAdresse(), $prospect->getCodePostal(), $prospect->getVille(),
+        ];
+
         $etapes = $this->etapesProduit($request, $prospect);
 
         $form = $this->createForm(ProspectType::class, $prospect, ['mode' => 'update', 'etapes' => $etapes, 'prospect_id' => $prospect->getId()]);
@@ -704,6 +741,7 @@ class ProspectController extends AbstractController
         $this->appliquerTelephoneDepuisContactPrincipal($prospect, $form);
         $this->appliquerLinkedinDepuisContactPrincipal($prospect, $form);
         if ($form->isSubmitted() && $form->isValid() && $this->appliquerVaguesEtPipeline($prospect, $form, $etapes)) {
+            $this->reGeocoderSiAdresseChangee($prospect, $adresseAvant);
             $this->em->flush();
 
             return $this->redirect(ContexteRetour::assainir($form->get('retour')->getData())
@@ -756,6 +794,137 @@ class ProspectController extends AbstractController
             $doc->setProduit(null);
         }
 
+        $this->em->flush();
+
+        return new JsonResponse(['ok' => true]);
+    }
+
+    /**
+     * Saisie manuelle d'un devis ou d'une commande sur un prospect, hors
+     * contexte Dolibarr : date, montant HT et produit associé. Stocké dans
+     * ProspectDocument avec le préfixe `manuel:` (jamais synchronisé ni
+     * purgé par la synchro Dolibarr).
+     */
+    #[Route('/{prospectId}/documents/manuel', name: 'app_user_prospects_document_manuel', methods: ['POST'])]
+    public function documentManuel(int $prospectId, Request $request): JsonResponse
+    {
+        $prospect = $this->prospects->find($prospectId);
+        if (!$prospect) {
+            return new JsonResponse(['ok' => false, 'error' => 'Prospect introuvable.'], 404);
+        }
+
+        if (!$this->isCsrfTokenValid('doc-manuel-'.$prospectId, (string) $request->request->get('_csrf_token'))) {
+            return new JsonResponse(['ok' => false, 'error' => 'Token CSRF invalide.'], 403);
+        }
+
+        $type = (string) $request->request->get('type');
+        if (!\in_array($type, \App\Entity\ProspectDocument::TYPES_ASSOCIABLES, true)) {
+            return new JsonResponse(['ok' => false, 'error' => 'Type invalide (Devis ou Commande attendu).'], 422);
+        }
+
+        $date = \DateTime::createFromFormat('Y-m-d', (string) $request->request->get('date'));
+        if (!$date) {
+            return new JsonResponse(['ok' => false, 'error' => 'Date invalide.'], 422);
+        }
+
+        $montant = $request->request->get('montantHt');
+        if (null === $montant || '' === trim((string) $montant) || !is_numeric((string) $montant)) {
+            return new JsonResponse(['ok' => false, 'error' => 'Montant HT invalide.'], 422);
+        }
+
+        $produit = null;
+        $produitId = trim((string) $request->request->get('produit'));
+        if ('' !== $produitId) {
+            $produit = $this->produits->find((int) $produitId);
+            if (!$produit) {
+                return new JsonResponse(['ok' => false, 'error' => 'Produit introuvable.'], 404);
+            }
+        }
+
+        $doc = (new \App\Entity\ProspectDocument())
+            ->setProspect($prospect)
+            ->setType($type)
+            ->setDolibarrId('manuel:'.uniqid())
+            ->setRef('Manuel')
+            ->setDateDoc($date)
+            ->setTotalHt((float) $montant)
+            ->setProduit($produit);
+        $this->em->persist($doc);
+        $this->em->flush();
+
+        return new JsonResponse(['ok' => true]);
+    }
+
+    #[Route('/documents/{docId}/manuel/update', name: 'app_user_prospects_document_manuel_update', methods: ['POST'])]
+    public function documentManuelUpdate(int $docId, Request $request): JsonResponse
+    {
+        $doc = $this->em->find(\App\Entity\ProspectDocument::class, $docId);
+        if (!$doc || !$doc->isManuel()) {
+            return new JsonResponse(['ok' => false, 'error' => 'Document introuvable.'], 404);
+        }
+
+        if (!$this->isCsrfTokenValid('doc-manuel-update-'.$docId, (string) $request->request->get('_csrf_token'))) {
+            return new JsonResponse(['ok' => false, 'error' => 'Token CSRF invalide.'], 403);
+        }
+
+        $type = (string) $request->request->get('type');
+        if (!\in_array($type, \App\Entity\ProspectDocument::TYPES_ASSOCIABLES, true)) {
+            return new JsonResponse(['ok' => false, 'error' => 'Type invalide (Devis ou Commande attendu).'], 422);
+        }
+
+        $date = \DateTime::createFromFormat('Y-m-d', (string) $request->request->get('date'));
+        if (!$date) {
+            return new JsonResponse(['ok' => false, 'error' => 'Date invalide.'], 422);
+        }
+
+        $montant = $request->request->get('montantHt');
+        if (null === $montant || '' === trim((string) $montant) || !is_numeric((string) $montant)) {
+            return new JsonResponse(['ok' => false, 'error' => 'Montant HT invalide.'], 422);
+        }
+
+        // Champ absent (ancienne page en cache sans le champ produit) : on
+        // conserve le produit existant. Champ vide : dissociation explicite.
+        $produitRaw = $request->request->get('produit');
+        if (null === $produitRaw) {
+            $produit = $doc->getProduit();
+        } else {
+            $produit = null;
+            $produitId = trim((string) $produitRaw);
+            if ('' !== $produitId) {
+                $produit = $this->produits->find((int) $produitId);
+                if (!$produit) {
+                    return new JsonResponse(['ok' => false, 'error' => 'Produit introuvable.'], 404);
+                }
+            }
+        }
+
+        $doc
+            ->setType($type)
+            ->setDateDoc($date)
+            ->setTotalHt((float) $montant)
+            ->setProduit($produit);
+        $this->em->flush();
+
+        return new JsonResponse(['ok' => true]);
+    }
+
+    #[Route('/documents/{docId}/manuel/delete', name: 'app_user_prospects_document_manuel_delete', methods: ['POST'])]
+    public function documentManuelDelete(int $docId, Request $request): JsonResponse
+    {
+        $doc = $this->em->find(\App\Entity\ProspectDocument::class, $docId);
+        if (!$doc) {
+            return new JsonResponse(['ok' => false, 'error' => 'Document introuvable.'], 404);
+        }
+
+        if (!$this->isCsrfTokenValid('doc-manuel-del-'.$docId, (string) $request->request->get('_csrf_token'))) {
+            return new JsonResponse(['ok' => false, 'error' => 'Token CSRF invalide.'], 403);
+        }
+
+        if (!$doc->isManuel()) {
+            return new JsonResponse(['ok' => false, 'error' => 'Seules les saisies manuelles sont supprimables ici.'], 422);
+        }
+
+        $this->em->remove($doc);
         $this->em->flush();
 
         return new JsonResponse(['ok' => true]);
@@ -919,6 +1088,42 @@ class ProspectController extends AbstractController
             'color' => $prospectProduit->getQualifie()->color(),
             'produitId' => $produitId,
             'produitNom' => $produit->getTitre(),
+        ]);
+    }
+
+    #[Route('/{id}/vagues', name: 'app_user_prospects_ajouter_vague', methods: ['POST'])]
+    public function ajouterVague(int $id, Request $request): JsonResponse
+    {
+        if (!$this->isCsrfTokenValid('ajouter-vague-prospect-'.$id, (string) $request->request->get('_csrf_token'))) {
+            return new JsonResponse(['ok' => false, 'error' => 'Token CSRF invalide.'], 403);
+        }
+
+        $prospect = $this->prospects->find($id);
+        if (null === $prospect) {
+            return new JsonResponse(['ok' => false, 'error' => 'Prospect introuvable.'], 404);
+        }
+
+        $sprint = $this->sprints->find((int) $request->request->get('sprint', 0));
+        if (null === $sprint) {
+            return new JsonResponse(['ok' => false, 'error' => 'Vague introuvable.'], 404);
+        }
+
+        foreach ($prospect->getSprints() as $lien) {
+            if ($lien->getSprint()?->getId() === $sprint->getId()) {
+                return new JsonResponse(['ok' => false, 'error' => 'Le prospect est déjà dans cette vague.'], 409);
+            }
+        }
+
+        $lien = new ProspectSprint();
+        $lien->setSprint($sprint);
+        $prospect->addSprint($lien);
+        $this->em->flush();
+
+        return new JsonResponse([
+            'ok' => true,
+            'vague' => $sprint->getNumero(),
+            'libelle' => $sprint->getLibelle(),
+            'nbVagues' => \count($prospect->getSprints()),
         ]);
     }
 
