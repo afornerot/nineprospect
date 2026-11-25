@@ -827,12 +827,12 @@ class ProspectController extends AbstractController
         }
 
         // Bascule booléenne simple, comme le flag « Contacté ».
-        $prospect->setCustomer(!$prospect->getCustomer());
+        $prospect->setCustomer(!$prospect->isCustomer());
         $this->em->flush();
 
         return new JsonResponse([
             'ok' => true,
-            'customer' => $prospect->getCustomer(),
+            'customer' => $prospect->isCustomer(),
         ]);
     }
 
