@@ -172,7 +172,8 @@ button.badge.js-cycle-etape:disabled {
 .table-dolibarr-documents th:last-child,
 .table-dolibarr-documents td:last-child {
     white-space: nowrap;
-    min-width: 130px;
+    min-width: 50px;
+    width: 1%;
 }
 
 @media (max-width: 991px) {

@@ -137,8 +137,10 @@ final class DolibarrDocumentsSync
         }
 
         // Disparus de Dolibarr (supprimés, ou repassés brouillon) : retirés.
+        // Les saisies manuelles (préfixe `manuel:`) n'ont jamais existé dans
+        // Dolibarr : toujours conservées.
         foreach ($cles as $cle => $ligne) {
-            if (!isset($vus[$cle])) {
+            if (!isset($vus[$cle]) && !$ligne->isManuel()) {
                 $this->em->remove($ligne);
             }
         }

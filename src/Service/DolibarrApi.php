@@ -172,7 +172,9 @@ class DolibarrApi
     public function invaliderCacheDocuments(string $thirdpartyId): void
     {
         $this->cache->delete('dolibarr.documents.'.trim($thirdpartyId));
-    }    public function documentsForThirdparty(string $thirdpartyId, ?array $auteurIds = null): array
+    }
+
+    public function documentsForThirdparty(string $thirdpartyId): array
     {
         $vide = ['proposals' => [], 'orders' => [], 'invoices' => [], 'error' => null];
 
@@ -181,13 +183,12 @@ class DolibarrApi
             return $vide;
         }
 
-        // Le filtre créateurs fait partie du résultat : clé de cache dédiée.
-        $suffixe = null !== $auteurIds ? '.'.md5(implode(',', $auteurIds)) : '';
-        $cleCache = 'dolibarr.documents.'.$id.$suffixe;
+        // Le filtre créateurs ayant disparu, clé de cache simple.
+        $cleCache = 'dolibarr.documents.'.$id;
 
         return $this->cache->get(
             $cleCache,
-            function (ItemInterface $item) use ($id, $vide, $auteurIds): array {
+            function (ItemInterface $item) use ($id, $vide): array {
                 $item->expiresAfter(self::TTL_DOCUMENTS);
 
                 $filtre = sprintf('(t.fk_soc:=:%s) and (t.fk_statut:>:0)', $id);
@@ -219,16 +220,6 @@ class DolibarrApi
                         }
                     }
 
-                    // Créateurs imposés : ne garder que les documents dont
-                    // l'auteur est un des ids fournis (commeriaux déclarés).
-                    if (null !== $auteurIds) {
-                        $rows = array_filter($rows, fn (array $row): bool => \in_array(
-                            self::auteurId($row),
-                            $auteurIds,
-                            true,
-                        ));
-                    }
-
                     $documents[$type] = array_map(
                         fn (array $row): array => $this->normalizeDocument($row, $config['label'], $config['url']),
                         $rows,
@@ -238,22 +229,6 @@ class DolibarrApi
                 return $documents;
             },
         );
-    }
-
-    /**
-     * Id du créateur d'un document Dolibarr : `user_author_id`, sinon
-     * `fk_user_creat`. Null si absent.
-     */
-    private static function auteurId(array $row): ?string
-    {
-        foreach (['user_author_id', 'fk_user_creat'] as $cle) {
-            $valeur = $row[$cle] ?? null;
-            if (null !== $valeur && '' !== (string) $valeur) {
-                return (string) $valeur;
-            }
-        }
-
-        return null;
     }
 
     /**
