@@ -137,19 +137,24 @@ class ProspectDocumentRepository extends ServiceEntityRepository
     }
 
     /**
-     * Devis et commandes Dolibarr synchronisés, avec leur prospect et leur
-     * produit, pour l'écran de gestion Dolibarr et le détail des objectifs
-     * du dashboard. Sans date : tous les documents des deux types.
+     * Devis et commandes synchronisés, avec leur prospect et leur produit,
+     * pour le détail des objectifs du dashboard. Sans date : tous les
+     * documents des deux types. `$avecProduit` : uniquement ceux liés à un
+     * produit.
      *
      * @return list<ProspectDocument>
      */
-    public function pourGestionDepuis(?\DateTimeInterface $debut = null): array
+    public function pourGestionDepuis(?\DateTimeInterface $debut = null, bool $avecProduit = false): array
     {
         $qb = $this->createQueryBuilder('d')
             ->leftJoin('d.produit', 'p')->addSelect('p')
             ->innerJoin('d.prospect', 'pr')->addSelect('pr')
             ->andWhere('d.type IN (:types)')
             ->setParameter('types', [ProspectDocument::TYPE_DEVIS, ProspectDocument::TYPE_COMMANDE]);
+
+        if ($avecProduit) {
+            $qb->andWhere('d.produit IS NOT NULL');
+        }
 
         if (null !== $debut) {
             $qb->andWhere('d.dateDoc >= :debut')

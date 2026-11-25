@@ -63,7 +63,7 @@ class DashboardController extends AbstractController
             'objectifsQualifies' => $rows,
             'objectifsTotaux' => $objectifs['totaux'],
             // Détail des propositions/commandes comptabilisées dans les objectifs.
-            'documentsDolibarr' => $this->prospectDocuments->pourGestionDepuis(null),
+            'documentsDolibarr' => $this->prospectDocuments->pourGestionDepuis(null, true),
         ]);
     }
 }
