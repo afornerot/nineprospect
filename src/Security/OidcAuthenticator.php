@@ -13,9 +13,12 @@ use Symfony\Component\Security\Http\Authenticator\AbstractAuthenticator;
 use Symfony\Component\Security\Http\Authenticator\Passport\Badge\UserBadge;
 use Symfony\Component\Security\Http\Authenticator\Passport\Passport;
 use Symfony\Component\Security\Http\Authenticator\Passport\SelfValidatingPassport;
+use Symfony\Component\Security\Http\Util\TargetPathTrait;
 
 class OidcAuthenticator extends AbstractAuthenticator
 {
+    use TargetPathTrait;
+
     private const SESSION_STATE_KEY = 'openid_connect_state';
 
     public function __construct(
@@ -92,7 +95,31 @@ class OidcAuthenticator extends AbstractAuthenticator
     public function onAuthenticationSuccess(Request $request, TokenInterface $token, string $firewallName): ?Response
     {
         if ($request->query->has('code')) {
-            return new RedirectResponse($this->urlGenerator->generate('app_home'));
+            // Retour à la page d'origine : le firewall a mémorisé l'URL
+            // demandée avant la redirection vers le fournisseur OIDC
+            // (ExceptionListener::setTargetPath). Si le cookie de session
+            // avait expiré (aucune session précédente), l'URL n'a pas pu être
+            // mémorisée en session : fallback sur le cookie posé par
+            // AuthGuardEntryPoint::startOidc. Fallback final : app_home.
+            $targetPath = $this->getTargetPath($request->getSession(), $firewallName);
+            $this->removeTargetPath($request->getSession(), $firewallName);
+
+            if ((!$targetPath || !is_string($targetPath)) && $request->cookies->has(AuthGuardEntryPoint::TARGET_PATH_COOKIE)) {
+                $cookiePath = $request->cookies->get(AuthGuardEntryPoint::TARGET_PATH_COOKIE);
+                if (\is_string($cookiePath)
+                    && \str_starts_with($cookiePath, 'http')
+                    && \str_starts_with($cookiePath, $request->getSchemeAndHttpHost())) {
+                    $targetPath = $cookiePath;
+                }
+            }
+
+            $response = new RedirectResponse($targetPath ?? $this->urlGenerator->generate('app_home'));
+
+            if ($request->cookies->has(AuthGuardEntryPoint::TARGET_PATH_COOKIE)) {
+                $response->headers->clearCookie(AuthGuardEntryPoint::TARGET_PATH_COOKIE);
+            }
+
+            return $response;
         }
 
         return null;

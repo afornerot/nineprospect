@@ -96,7 +96,10 @@ class AdresseApi
                     }
                     if ($hasVille) {
                         $city = (string) ($props['city'] ?? '');
-                        if (mb_strtolower($city) !== mb_strtolower($ville)) {
+                        // Comparaison insensible aux accents / apostrophes :
+                        // l'utilisateur saisit souvent "Besancon" alors que
+                        // l'API renvoie "Besançon" (idem Montbéliard, Chalon…).
+                        if (self::normaliseVille($city) !== self::normaliseVille($ville)) {
                             $allMatchCpVille = false;
                             break;
                         }
@@ -213,5 +216,19 @@ class AdresseApi
 
             return ['status' => self::RESULT_NONE, 'coords' => null];
         }
+    }
+
+    /**
+     * Normalise un nom de ville pour comparaison : minuscules, accents
+     * supprimés (NFD), apostrophes et traits d'union réduits à rien.
+     */
+    private static function normaliseVille(string $ville): string
+    {
+        $n = mb_strtolower(trim($ville));
+        $n = strtr($n, ['’' => "'", '‘' => "'", '‐' => '-', '‑' => '-', '–' => '-']);
+        $n = preg_replace("/['\-]+/", '', $n) ?? $n;
+        $translit = @iconv('UTF-8', 'ASCII//TRANSLIT', $n);
+
+        return false !== $translit ? strtolower($translit) : $n;
     }
 }

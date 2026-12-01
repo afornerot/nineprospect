@@ -11,7 +11,6 @@ use App\Repository\ProspectDocumentRepository;
 use App\Repository\SprintRepository;
 use App\Repository\UserRepository;
 use App\Service\DashboardStats;
-use App\Service\DolibarrApi;
 use App\Service\ObjectifsStats;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Request;
